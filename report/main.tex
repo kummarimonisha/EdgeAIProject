@@ -1,7 +1,7 @@
 \documentclass[conference]{IEEEtran}
 \IEEEoverridecommandlockouts
 
-\usepackage{cite}
+\usepackage[nocompress]{cite}
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{algorithmic}
 \usepackage{graphicx}
@@ -34,7 +34,7 @@ controlled experimental setup. This paper presents a compact, reproducible
 study that trains a VGG-style CNN on CIFAR-10 and evaluates six
 configurations: a full-precision baseline, pruning only, INT8 quantization
 only, distillation only, and two ordered pipelines culminating in a combined
-prune--quantize--distill model. All experiments run on commodity CPU hardware,
+prune-quantize-distill model. All experiments run on commodity CPU hardware,
 a realistic proxy for always-on edge inference. We measure top-1 accuracy,
 compressed model footprint, non-zero parameter count, and batch-size-one
 inference latency. Magnitude pruning at 50\% sparsity, followed by brief
@@ -44,7 +44,7 @@ $75\times$ (6.14~MB to 0.082~MB) and reduces latency by about $5\times$, at a
 cost of seven accuracy points. The results quantify the practical trade-offs
 available to an edge-AI practitioner and show that a carefully ordered
 combination of techniques dominates any single technique on the
-size--latency axis.
+size-and-latency axis.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -90,8 +90,8 @@ Our contributions are:
   \item Measured results for four metrics that matter at the edge: top-1
   accuracy, compressed footprint, non-zero parameters, and batch-size-one
   latency on CPU.
-  \item An analysis of the accuracy--efficiency trade-off showing that an
-  ordered prune--quantize--distill pipeline yields the smallest and fastest
+  \item An analysis of the accuracy-efficiency trade-off showing that an
+  ordered prune-quantize-distill pipeline yields the smallest and fastest
   model, and that pruning with fine-tuning can recover or exceed baseline
   accuracy.
 \end{itemize}
@@ -136,14 +136,14 @@ distribution to a compact student. Unlike pruning and quantization, which edit
 an existing network, distillation changes the model architecture, which makes
 it the strongest lever for reducing compute-bound latency. Recent studies
 examine distillation specifically for edge deployment, comparing CNN and
-vision-transformer teachers and students and quantifying the accuracy--speed
+vision-transformer teachers and students and quantifying the accuracy-speed
 trade-off on constrained hardware~\cite{kd_edge2024}.
 
 \subsection{Combined Pipelines and TinyML}
 Surveys of model compression and acceleration group these techniques and note
 that they are complementary~\cite{cheng2018modelcompression,tinydl2025survey}.
 Recent work proposes explicitly \emph{ordered} pipelines, for example
-prune--quantize--distill, and reports that the order of application affects the
+prune-quantize-distill, and reports that the order of application affects the
 accuracy a compressed model can recover~\cite{pqd2026}. In parallel, the TinyML
 community benchmarks compact models on real microcontrollers for tasks such as
 keyword spotting~\cite{sfkws2025survey,vggtiny2026} and human activity
@@ -309,7 +309,7 @@ left (lower latency) at a modest accuracy cost.}
 \centering
 \includegraphics[width=\columnwidth]{figures/fig_acc_vs_size.pdf}
 \caption{Top-1 accuracy versus compressed footprint. The full
-prune--quantize--distill pipeline (star) occupies the far-left, smallest-size
+prune-quantize-distill pipeline (star) occupies the far-left, smallest-size
 region while retaining 78.5\% accuracy.}
 \label{fig:accsize}
 \end{figure}
@@ -414,7 +414,7 @@ reduction at full accuracy. When latency or RAM is the hard constraint,
 distillation (optionally stacked with pruning and quantization) is necessary,
 and the practitioner must accept a bounded accuracy cost. No single technique
 dominates on every axis, but the ordered pipeline dominates on the joint
-size--latency frontier, which is exactly the frontier that matters for
+size-and-latency frontier, which is exactly the frontier that matters for
 always-on edge inference~\cite{pqd2026,vggtiny2026,har2026}.
 
 \subsection{Edge Deployment Considerations}
@@ -453,7 +453,7 @@ layers; quantization-aware training and quantized convolutions would likely
 improve both the accuracy and the latency of the quantized variants, and would
 let INT8 benefit the convolution-dominated runtime rather than only storage.
 Finally, the study fixes a single pruning ratio, distillation temperature, and
-student architecture; sweeping these would trace the full accuracy--efficiency
+student architecture; sweeping these would trace the full accuracy-efficiency
 frontier rather than sampling six points on it. None of these limitations
 undermines the central comparison, which isolates the relative behavior of the
 techniques under identical conditions.
@@ -471,7 +471,7 @@ ordered pipeline produced a model roughly $75\times$ smaller and $5\times$
 faster than the baseline, at a modest accuracy cost. The study shows that the
 right choice depends on which resource is binding, and that a carefully ordered
 combination of techniques dominates any single technique on the joint
-size--latency trade-off central to edge AI. Future work includes
+size-and-latency trade-off central to edge AI. Future work includes
 quantization-aware training, structured pruning with a sparse runtime, and
 validation on physical microcontroller hardware.
 
