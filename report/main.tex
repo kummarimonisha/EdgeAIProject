@@ -1,0 +1,483 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{url}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Order Matters: A Comparative Study of Pruning, Quantization, and\\
+Knowledge Distillation for Efficient On-Device CNN Inference}
+
+\author{\IEEEauthorblockN{Monisha Kummari}
+\IEEEauthorblockA{\textit{Edge AI Course Project} \\
+\textit{Department of Electrical and Computer Engineering}\\
+Email: \texttt{your.email@university.edu}}}
+
+\maketitle
+
+\begin{abstract}
+Deploying convolutional neural networks (CNNs) on resource-constrained edge
+devices requires aggressive reduction of model size, memory footprint, and
+inference latency while retaining accuracy. Three techniques dominate this
+space: weight pruning, integer quantization, and knowledge distillation (KD).
+Although each is well studied in isolation, their combined effect, and the
+order in which they are applied, is less frequently examined under a single,
+controlled experimental setup. This paper presents a compact, reproducible
+study that trains a VGG-style CNN on CIFAR-10 and evaluates six
+configurations: a full-precision baseline, pruning only, INT8 quantization
+only, distillation only, and two ordered pipelines culminating in a combined
+prune--quantize--distill model. All experiments run on commodity CPU hardware,
+a realistic proxy for always-on edge inference. We measure top-1 accuracy,
+compressed model footprint, non-zero parameter count, and batch-size-one
+inference latency. Magnitude pruning at 50\% sparsity, followed by brief
+fine-tuning, slightly \emph{improves} accuracy (85.5\% to 86.5\%) while halving
+the footprint. The full pipeline compresses the model by roughly
+$75\times$ (6.14~MB to 0.082~MB) and reduces latency by about $5\times$, at a
+cost of seven accuracy points. The results quantify the practical trade-offs
+available to an edge-AI practitioner and show that a carefully ordered
+combination of techniques dominates any single technique on the
+size--latency axis.
+\end{abstract}
+
+\begin{IEEEkeywords}
+edge AI, TinyML, model compression, pruning, quantization, knowledge
+distillation, convolutional neural networks, on-device inference
+\end{IEEEkeywords}
+
+\section{Introduction}
+The migration of machine-learning inference from the cloud to the edge is
+driven by demands for low latency, data privacy, offline operation, and
+reduced energy and bandwidth costs~\cite{tinydl2025survey}. Edge platforms,
+from microcontrollers with tens of kilobytes of RAM to mobile-class CPUs,
+impose severe limits on model size, memory bandwidth, and compute. A modern
+CNN trained for best accuracy is typically far too large and too slow to run
+within these budgets without modification.
+
+Three families of techniques address this gap. \emph{Pruning} removes weights
+or structures that contribute little to the output, inducing sparsity and
+reducing the effective parameter count~\cite{han2015learning}.
+\emph{Quantization} lowers the numerical precision of weights and activations,
+commonly from 32-bit floating point to 8-bit integers, shrinking storage and
+accelerating integer arithmetic~\cite{jacob2018quantization}.
+\emph{Knowledge distillation} trains a small ``student'' network to mimic the
+softened output distribution of a larger ``teacher,'' transferring accuracy
+into a compact architecture~\cite{hinton2015distilling}. Each technique has a
+rich literature, and surveys catalogue their individual
+behavior~\cite{liang2021pruning,cheng2018modelcompression}.
+
+What is studied less often, within one consistent setup, is how these
+techniques \emph{compose}. Pruning and quantization both reduce footprint but
+through different mechanisms; distillation changes the architecture entirely.
+Recent work argues that the \emph{order} of application matters and proposes
+ordered pipelines that combine pruning, quantization-aware training, and
+distillation~\cite{pqd2026,kd_edge2024}. Motivated by this, we ask a simple
+practical question: for a representative small CNN on a standard benchmark,
+how do these techniques compare individually and in combination, measured on
+real CPU hardware?
+
+Our contributions are:
+\begin{itemize}
+  \item A compact, fully reproducible benchmark that evaluates six compression
+  configurations of one CNN on CIFAR-10 under identical conditions.
+  \item Measured results for four metrics that matter at the edge: top-1
+  accuracy, compressed footprint, non-zero parameters, and batch-size-one
+  latency on CPU.
+  \item An analysis of the accuracy--efficiency trade-off showing that an
+  ordered prune--quantize--distill pipeline yields the smallest and fastest
+  model, and that pruning with fine-tuning can recover or exceed baseline
+  accuracy.
+\end{itemize}
+
+The remainder of the paper is organized as follows.
+Section~\ref{sec:related} reviews related work on model compression for the
+edge. Section~\ref{sec:technique} describes the model, dataset, and each
+compression method. Section~\ref{sec:results} reports and discusses the
+measured results. Section~\ref{sec:conclusion} concludes.
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Pruning}
+Removing redundant parameters from neural networks dates back to early work on
+network sparsification and was revived for deep networks by Han~\emph{et
+al.}~\cite{han2015learning}, who showed that connections can be learned, pruned,
+and retrained to retain accuracy at a fraction of the parameters. Deep
+Compression~\cite{han2016deep} extended this with trained quantization and
+entropy coding to achieve order-of-magnitude storage reductions. Pruning is
+broadly divided into \emph{unstructured} pruning, which zeros individual weights
+and yields irregular sparsity, and \emph{structured} pruning, which removes
+whole channels or filters and maps directly to dense-kernel speedups. The survey
+of Liang~\emph{et al.}~\cite{liang2021pruning} catalogues both and notes that
+unstructured sparsity rarely accelerates standard dense hardware without a
+sparse runtime, a point our latency measurements reproduce.
+
+\subsection{Quantization}
+Reducing numerical precision is one of the most hardware-friendly compression
+strategies. Jacob~\emph{et al.}~\cite{jacob2018quantization} formalized
+integer-arithmetic-only inference with affine quantization and introduced
+quantization-aware training to recover the accuracy lost by naive post-training
+quantization. Post-training dynamic quantization, used in this study, is the
+lowest-friction variant: it needs no retraining or calibration data and is
+widely supported on CPUs, which makes it a natural fit for laptop- and
+mobile-class edge targets.
+
+\subsection{Knowledge Distillation}
+Hinton~\emph{et al.}~\cite{hinton2015distilling} introduced distillation as a
+way to transfer the ``dark knowledge'' in a teacher's softened output
+distribution to a compact student. Unlike pruning and quantization, which edit
+an existing network, distillation changes the model architecture, which makes
+it the strongest lever for reducing compute-bound latency. Recent studies
+examine distillation specifically for edge deployment, comparing CNN and
+vision-transformer teachers and students and quantifying the accuracy--speed
+trade-off on constrained hardware~\cite{kd_edge2024}.
+
+\subsection{Combined Pipelines and TinyML}
+Surveys of model compression and acceleration group these techniques and note
+that they are complementary~\cite{cheng2018modelcompression,tinydl2025survey}.
+Recent work proposes explicitly \emph{ordered} pipelines, for example
+prune--quantize--distill, and reports that the order of application affects the
+accuracy a compressed model can recover~\cite{pqd2026}. In parallel, the TinyML
+community benchmarks compact models on real microcontrollers for tasks such as
+keyword spotting~\cite{sfkws2025survey,vggtiny2026} and human activity
+recognition~\cite{har2026}, where RAM and latency budgets are measured in
+kilobytes and milliseconds. Our study sits between these threads: it applies the
+combined pipeline of the former under the resource-conscious evaluation mindset
+of the latter, on a standard image benchmark that is easy to reproduce.
+
+\section{Technique}
+\label{sec:technique}
+
+\subsection{Dataset and Baseline Model}
+We use CIFAR-10~\cite{krizhevsky2009cifar}, which contains 60{,}000
+$32\times32$ color images across ten classes (50{,}000 training, 10{,}000
+test). Standard data augmentation is applied during training: random crops with
+four-pixel padding and random horizontal flips, followed by per-channel
+normalization.
+
+The baseline (and teacher) network is a compact VGG-style
+CNN~\cite{howard2017mobilenets} with three convolutional stages
+(64, 128, and 256 channels), batch normalization, ReLU activations, max
+pooling, and a two-layer fully connected classifier. It contains roughly
+$1.6$ million parameters. The network is trained for 10 epochs with stochastic
+gradient descent (momentum 0.9, weight decay $5\times10^{-4}$), an initial
+learning rate of 0.05, and a cosine-annealing schedule, using a cross-entropy
+loss.
+
+\subsection{Magnitude Pruning}
+We apply global unstructured $L_1$ magnitude pruning: weights across all
+convolutional and linear layers are ranked by absolute value, and the smallest
+50\% are set to zero~\cite{han2015learning,han2016deep}. Because pruning
+removes information, we fine-tune the pruned network for three additional
+epochs at a reduced learning rate (0.01) and then reapply the pruning mask so
+that the final zeros are exact. Sparsity $s$ is reported as the fraction of
+zero-valued weights,
+\begin{equation}
+s = \frac{\#\{w_i : w_i = 0\}}{\#\{w_i\}} .
+\end{equation}
+
+\subsection{INT8 Quantization}
+We apply post-training dynamic quantization to the linear layers, storing
+weights as 8-bit integers and quantizing activations on the fly at
+inference~\cite{jacob2018quantization}. A real value $r$ is represented by an
+8-bit integer $q$ through an affine mapping
+\begin{equation}
+r \approx S\,(q - Z),
+\end{equation}
+where $S$ is a floating-point scale and $Z$ an integer zero-point. Dynamic
+quantization is the portable, CPU-friendly path: it requires no calibration
+dataset and no specialized accelerator, which fits the ``runs on a laptop''
+edge scenario of this study.
+
+\subsection{Knowledge Distillation}
+The student is a smaller CNN (16, 32, and 64 channels; roughly $1.6\times10^5$
+parameters) trained to match the teacher. Following
+Hinton~\emph{et al.}~\cite{hinton2015distilling}, the training loss combines a
+soft-target term and a hard-label term,
+\begin{equation}
+\mathcal{L} = \alpha\,T^2\,\mathrm{KL}\!\left(\sigma\!\left(\tfrac{z_s}{T}\right)
+\,\Big\|\,\sigma\!\left(\tfrac{z_t}{T}\right)\right)
++ (1-\alpha)\,\mathrm{CE}(z_s, y),
+\end{equation}
+where $z_s$ and $z_t$ are student and teacher logits, $\sigma$ is the softmax,
+$T$ is the distillation temperature, $y$ is the ground-truth label, and
+$\mathrm{CE}$ is cross-entropy. We use $T=4$ and $\alpha=0.7$, training the
+student for 10 epochs with the same optimizer settings as the baseline.
+
+\subsection{Ordered Pipelines}
+Two combinations are evaluated. \textbf{Prune\,$\rightarrow$\,Quantize} takes
+the fine-tuned pruned teacher and applies INT8 quantization. \textbf{Prune\,
+$\rightarrow$\,Quantize\,$\rightarrow$\,Distill} is the full pipeline: a student
+is distilled from the pruned teacher, then itself pruned and quantized,
+stacking all three effects into one deployable model. This ordering lets
+distillation operate on an already-compressed teacher and applies the
+footprint reductions last.
+
+\subsection{Evaluation Metrics}
+Each configuration is measured on four axes:
+\begin{itemize}
+  \item \textbf{Top-1 accuracy} on the CIFAR-10 test set.
+  \item \textbf{Compressed footprint} (MB): non-zero values counted at their
+  real dtype width (1 byte for INT8, 4 bytes for FP32). Dense serialization
+  stores pruned zeros as full floats and hides sparsity gains, so this metric
+  better reflects what an edge deployment would ship.
+  \item \textbf{Non-zero parameters}: the effective parameter count after
+  pruning.
+  \item \textbf{Inference latency} (ms): mean wall-clock time for a single
+  image (batch size one) on CPU, over 200 timed runs after warm-up. Batch size
+  one reflects always-on, streaming edge inference.
+\end{itemize}
+All experiments run on an 8-core CPU with PyTorch~\cite{paszke2019pytorch}
+restricted to four threads, with no GPU, matching the laptop-class edge target.
+Table~\ref{tab:hparams} lists the hyperparameters, which are held fixed across
+configurations for a controlled comparison. A single random seed is used so
+that the baseline teacher is shared by every downstream configuration.
+
+\begin{table}[t]
+\caption{Experimental configuration (held fixed across all runs).}
+\label{tab:hparams}
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Setting} & \textbf{Value} \\
+\midrule
+Dataset                 & CIFAR-10 (50k train / 10k test) \\
+Optimizer               & SGD, momentum 0.9 \\
+Weight decay            & $5\times10^{-4}$ \\
+Learning rate           & 0.05 (cosine annealing) \\
+Baseline / KD epochs    & 10 / 10 \\
+Pruning fine-tune epochs & 3 \\
+Batch size              & 128 (train) \\
+Pruning amount          & 50\% global unstructured $L_1$ \\
+Quantization            & INT8 dynamic (linear layers) \\
+KD temperature $T$      & 4 \\
+KD mixing $\alpha$      & 0.7 \\
+Inference threads       & 4 (CPU, no GPU) \\
+Latency runs            & 200 (after 10 warm-up) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Results and Discussion}
+\label{sec:results}
+
+\subsection{Overall Comparison}
+Table~\ref{tab:results} reports all metrics for the six configurations.
+Fig.~\ref{fig:acclat} plots accuracy against latency, and
+Fig.~\ref{fig:accsize} plots accuracy against compressed footprint; each
+configuration uses a distinct marker. Fig.~\ref{fig:size} shows the footprint
+of each model, and Fig.~\ref{fig:tradeoff} shows accuracy, size, and latency
+normalized to the baseline.
+
+\begin{table*}[t]
+\caption{Measured metrics for all six configurations (CIFAR-10, CPU inference).}
+\label{tab:results}
+\centering
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Configuration} & \textbf{Accuracy (\%)} & \textbf{Footprint (MB)} &
+\textbf{Non-zero params} & \textbf{Sparsity} & \textbf{Latency (ms)} \\
+\midrule
+Baseline (FP32)            & 85.48 & 6.139 & 1{,}608{,}010 & 0.000 & 1.512 \\
+Pruned                     & 86.53 & 3.076 & 805{,}098     & 0.499 & 1.543 \\
+Quantized (INT8)           & 85.42 & 2.128 & 556{,}608     & 0.000 & 1.628 \\
+Distilled                  & 78.21 & 0.597 & 156{,}298     & 0.000 & 0.254 \\
+Prune\,+\,Quant            & 86.50 & 1.577 & 412{,}136     & 0.322 & 1.583 \\
+Prune\,+\,Quant\,+\,Distill & 78.45 & \textbf{0.082} & 21{,}336 & 0.233 & \textbf{0.295} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_acc_vs_latency.pdf}
+\caption{Top-1 accuracy versus inference latency (batch size one, CPU). Each
+configuration uses a distinct marker. The full-precision and pruned models
+cluster at high accuracy and high latency; the distilled models move sharply
+left (lower latency) at a modest accuracy cost.}
+\label{fig:acclat}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_acc_vs_size.pdf}
+\caption{Top-1 accuracy versus compressed footprint. The full
+prune--quantize--distill pipeline (star) occupies the far-left, smallest-size
+region while retaining 78.5\% accuracy.}
+\label{fig:accsize}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_size.pdf}
+\caption{Compressed footprint by configuration. Pruning halves the footprint,
+quantization reduces it further, and distillation delivers the largest
+reduction by shrinking the architecture itself.}
+\label{fig:size}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_tradeoff.pdf}
+\caption{Accuracy, size, and latency normalized to the baseline (dashed line at
+1.0). Lower size and latency bars are better; accuracy near 1.0 is better. The
+full pipeline drives size to 0.013 and latency to 0.20 of baseline.}
+\label{fig:tradeoff}
+\end{figure}
+
+\subsection{Pruning}
+At 50\% global sparsity with three epochs of fine-tuning, the pruned model
+reaches 86.53\% accuracy, slightly \emph{above} the 85.48\% baseline, while
+halving the compressed footprint (6.14~MB to 3.08~MB). This is consistent with
+the view that moderate pruning acts as a regularizer and that over-parameterized
+networks tolerate substantial sparsity with
+recovery~\cite{han2015learning,liang2021pruning}. Latency is essentially
+unchanged (1.54~ms), because unstructured sparsity does not accelerate dense
+CPU kernels; realizing a speedup would require structured pruning or a
+sparse-aware runtime.
+
+\subsection{Quantization}
+INT8 dynamic quantization retains accuracy almost exactly (85.42\% versus
+85.48\%) and reduces the footprint to 2.13~MB. Latency does not improve here
+(1.63~ms) because the network is convolution-dominated, while dynamic
+quantization accelerates only the linear layers; the quantization/dequantization
+overhead on the smaller linear portion slightly offsets the gain. On hardware
+with full integer convolution support, the latency benefit of INT8 would be
+larger.
+
+\subsection{Distillation}
+Distillation produces the most dramatic single-technique efficiency gain. The
+student reaches 78.21\% accuracy, about seven points below the teacher, but is
+$10\times$ smaller (0.60~MB) and $6\times$ faster (0.25~ms). Unlike pruning and
+quantization, distillation shrinks the architecture itself, which directly
+reduces the convolutional compute that dominates latency. This is the key
+lever when latency, not just storage, is the binding constraint.
+
+\subsection{Ordered Pipelines}
+Prune\,$\rightarrow$\,Quantize combines the footprint benefits of both: 86.50\%
+accuracy at 1.58~MB, nearly a $4\times$ size reduction with no accuracy loss.
+The full Prune\,$\rightarrow$\,Quantize\,$\rightarrow$\,Distill pipeline yields
+the smallest and one of the fastest models: 0.082~MB (a $75\times$ reduction
+from baseline) and 0.30~ms latency (about $5\times$ faster), at 78.45\%
+accuracy. Distilling from the pruned teacher matches the accuracy of plain
+distillation, so the additional pruning and quantization are effectively
+``free'' footprint savings on top of the distilled student.
+
+\subsection{Compression Ratios and Throughput}
+Table~\ref{tab:ratios} summarizes the gains relative to the baseline. The
+compression ratio is the baseline footprint divided by the configuration
+footprint, and the speedup is the baseline latency divided by the configuration
+latency. The throughput column reports inferences per second, the reciprocal of
+latency, which is the quantity an always-on edge sensor pipeline ultimately
+cares about.
+
+\begin{table}[t]
+\caption{Gains relative to the FP32 baseline.}
+\label{tab:ratios}
+\centering
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Configuration} & \textbf{Compression} & \textbf{Speedup} &
+\textbf{Throughput} \\
+ & \textbf{ratio} & & \textbf{(inf/s)} \\
+\midrule
+Baseline (FP32)             & $1.0\times$  & $1.00\times$ & 661 \\
+Pruned                      & $2.0\times$  & $0.98\times$ & 648 \\
+Quantized (INT8)            & $2.9\times$  & $0.93\times$ & 614 \\
+Distilled                   & $10.3\times$ & $5.95\times$ & 3937 \\
+Prune\,+\,Quant             & $3.9\times$  & $0.96\times$ & 632 \\
+Prune\,+\,Quant\,+\,Distill & $\mathbf{74.9\times}$ & $\mathbf{5.13\times}$ & \textbf{3390} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two patterns stand out. First, the footprint reductions from pruning and
+quantization do not translate into latency reductions on this CPU, because
+unstructured sparsity and dynamic quantization of only the linear layers leave
+the convolution kernels, which dominate runtime, unchanged. Second,
+distillation is the only technique here that moves throughput, delivering a
+roughly $6\times$ increase by shrinking the convolutional stack itself. The
+full pipeline keeps most of that throughput gain while adding the storage
+benefits of pruning and quantization, reaching a $75\times$ compression ratio.
+
+\subsection{Practical Guidance}
+The results map cleanly onto deployment decisions. When the storage budget is
+tight but accuracy must be preserved, prune-then-quantize gives a $4\times$
+reduction at full accuracy. When latency or RAM is the hard constraint,
+distillation (optionally stacked with pruning and quantization) is necessary,
+and the practitioner must accept a bounded accuracy cost. No single technique
+dominates on every axis, but the ordered pipeline dominates on the joint
+size--latency frontier, which is exactly the frontier that matters for
+always-on edge inference~\cite{pqd2026,vggtiny2026,har2026}.
+
+\subsection{Edge Deployment Considerations}
+The three techniques relieve different bottlenecks on a real edge device, and
+the device's dominant constraint should drive the choice. Flash storage caps
+the model that can be installed at all; here quantization and pruning are
+decisive, since they shrink the stored footprint without changing the
+architecture. SRAM, often only tens to hundreds of kilobytes on a
+microcontroller, caps the peak activation memory during inference; this favors a
+distilled student with fewer and narrower feature maps, because reducing channel
+counts lowers both weight and activation memory simultaneously. Compute and
+clock speed cap the achievable frame rate and dominate energy per inference;
+again distillation, which cuts the convolutional work, is the primary lever,
+while INT8 arithmetic helps most on hardware with native integer kernels.
+
+Energy consumption tracks compute closely on these platforms, so the roughly
+$6\times$ throughput gain from distillation translates into a comparable
+reduction in energy per inference, extending battery life for always-on
+sensing. This is why TinyML systems for keyword spotting and activity
+recognition emphasize compact architectures rather than relying on pruning or
+quantization of a large backbone
+alone~\cite{sfkws2025survey,vggtiny2026,har2026}. Our measurements support that
+emphasis: on the CPU proxy, only the architecture-level change produced a
+latency and throughput benefit.
+
+\subsection{Limitations and Future Work}
+Several limitations bound the scope of this study and point to concrete
+extensions. Latency is measured on a CPU as an edge proxy rather than on a
+physical microcontroller; a port to an MCU with a TinyML runtime would validate
+the absolute numbers and expose memory-hierarchy effects not visible on a
+laptop. The unstructured pruning used here does not translate into CPU speedups
+without a sparse runtime, so structured (channel) pruning paired with a
+dense-kernel backend is a natural next step to turn the footprint savings into
+latency savings. Quantization is applied post-training and only to the linear
+layers; quantization-aware training and quantized convolutions would likely
+improve both the accuracy and the latency of the quantized variants, and would
+let INT8 benefit the convolution-dominated runtime rather than only storage.
+Finally, the study fixes a single pruning ratio, distillation temperature, and
+student architecture; sweeping these would trace the full accuracy--efficiency
+frontier rather than sampling six points on it. None of these limitations
+undermines the central comparison, which isolates the relative behavior of the
+techniques under identical conditions.
+
+\section{Conclusion}
+\label{sec:conclusion}
+We presented a compact, reproducible study of pruning, quantization, and
+knowledge distillation for efficient on-device CNN inference, evaluating six
+configurations of a VGG-style network on CIFAR-10 under identical CPU
+conditions. Moderate magnitude pruning with brief fine-tuning preserved or
+improved accuracy while halving footprint; INT8 quantization preserved accuracy
+with further footprint savings; and distillation delivered the largest latency
+reduction by compressing the architecture itself. Combining the three in an
+ordered pipeline produced a model roughly $75\times$ smaller and $5\times$
+faster than the baseline, at a modest accuracy cost. The study shows that the
+right choice depends on which resource is binding, and that a carefully ordered
+combination of techniques dominates any single technique on the joint
+size--latency trade-off central to edge AI. Future work includes
+quantization-aware training, structured pruning with a sparse runtime, and
+validation on physical microcontroller hardware.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

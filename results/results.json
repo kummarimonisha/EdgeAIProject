@@ -1,0 +1,79 @@
+{
+  "meta": {
+    "dataset": "CIFAR-10",
+    "epochs": 10,
+    "kd_epochs": 10,
+    "prune_amount": 0.5,
+    "latency_runs": 200,
+    "device": "cpu",
+    "torch_threads": 4
+  },
+  "results": [
+    {
+      "name": "Baseline (FP32)",
+      "accuracy": 85.48,
+      "size_mb": 6.151,
+      "compressed_size_mb": 6.139,
+      "nonzero_params": 1608010,
+      "total_params": 1608010,
+      "sparsity": 0.0,
+      "latency_ms": 1.512,
+      "latency_std_ms": 0.173
+    },
+    {
+      "name": "Pruned",
+      "accuracy": 86.53,
+      "size_mb": 6.151,
+      "compressed_size_mb": 3.076,
+      "nonzero_params": 805098,
+      "total_params": 1608010,
+      "sparsity": 0.499,
+      "latency_ms": 1.543,
+      "latency_std_ms": 0.137
+    },
+    {
+      "name": "Quantized (INT8)",
+      "accuracy": 85.42,
+      "size_mb": 3.146,
+      "compressed_size_mb": 2.128,
+      "nonzero_params": 556608,
+      "total_params": 556608,
+      "sparsity": 0.0,
+      "latency_ms": 1.628,
+      "latency_std_ms": 0.179
+    },
+    {
+      "name": "Distilled",
+      "accuracy": 78.21,
+      "size_mb": 0.605,
+      "compressed_size_mb": 0.597,
+      "nonzero_params": 156298,
+      "total_params": 156298,
+      "sparsity": 0.0,
+      "latency_ms": 0.254,
+      "latency_std_ms": 0.03
+    },
+    {
+      "name": "Prune+Quant",
+      "accuracy": 86.5,
+      "size_mb": 3.146,
+      "compressed_size_mb": 1.577,
+      "nonzero_params": 412136,
+      "total_params": 556608,
+      "sparsity": 0.26,
+      "latency_ms": 1.583,
+      "latency_std_ms": 0.154
+    },
+    {
+      "name": "Prune+Quant+Distill",
+      "accuracy": 78.45,
+      "size_mb": 0.228,
+      "compressed_size_mb": 0.082,
+      "nonzero_params": 21336,
+      "total_params": 23808,
+      "sparsity": 0.104,
+      "latency_ms": 0.295,
+      "latency_std_ms": 0.046
+    }
+  ]
+}
