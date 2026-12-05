@@ -1,7 +1,7 @@
 # Order Matters: Pruning, Quantization, and Knowledge Distillation for Efficient On-Device CNN Inference
 
-Edge AI course project. A comparative study of three model-compression techniques —
-magnitude **pruning**, INT8 **quantization**, and **knowledge distillation** — applied
+Edge AI course project. A comparative study of three model-compression techniques
+(magnitude **pruning**, INT8 **quantization**, and **knowledge distillation**) applied
 individually and as an ordered pipeline to a compact CNN on CIFAR-10. All experiments
 run on a CPU (an "edge" proxy), measuring accuracy, model size, parameter count, and
 inference latency.
